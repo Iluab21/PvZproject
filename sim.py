@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 import random
+from typing import Callable
+
 
 COLS = 9
 ROWS = 5
@@ -18,6 +20,7 @@ ZOMBIES = {
     "normal": {"hp": 270, "speed": 1 / 4.7, "dps": 100, "cost": 1, "min_wave": 1},
     "conehead": {"hp": 640, "speed": 1 / 4.7, "dps": 100, "cost": 2, "min_wave": 2},
     "buckethead": {"hp": 1300, "speed": 1 / 4.7, "dps": 100, "cost": 4, "min_wave": 4},
+    "football":{"hp":1670, "speed": 1 / 2.35, "dps": 100, "cost": 7, "min_wave": 7},
 }
 
 
@@ -40,7 +43,7 @@ class Zombie:
     slow_timer: float = 0.0
 
 
-#                                                                   выход  ряд  имя
+#                                                                     выход  ряд  имя
 def generate_waves(seed: int = 42, num_waves: int = 10) -> list[tuple[float, int, str]]:
     rng = random.Random(seed)
     waves = []
@@ -80,7 +83,10 @@ class PvZSim:
         self.lost = False
         self.grid: list[list[Plant | None]] = [[None] * COLS for _ in range(ROWS)]
         self.kills = 0
-        self.cooldowns = {name: 0.0 for name in PLANTS}
+        self.cooldowns = {
+            name: (20.0 if data["cd"] >= 30 else 0.0)
+            for name, data in PLANTS.items()
+        }
 
     def can_plant(self, row: int, col: int, kind: str) -> bool:
         if not (0 <= row < ROWS and 0 <= col < COLS):
@@ -105,24 +111,26 @@ class PvZSim:
             timer = 0.0
         self.grid[row][col] = Plant(kind, data["hp"], timer)
 
-    def run(self, plan: list[tuple[int, int, str]], seed: int = 42) -> dict:
+    def run(self, bot: Callable[["PvZSim"], tuple[int, int, str] | None], seed: int = 42) -> dict:
         self.reset()
         waves = generate_waves(seed=seed)
-        while self.step(plan, waves):
-            pass
-
-        return {
+        while self.step(waves):
+            action = bot(self)
+            if action is not None:
+                row, col, kind = action
+                if self.can_plant(row, col, kind):
+                    self.plant(row, col, kind)
+        res = {
             "won": not self.lost,
             "kills": self.kills,
             "total_zombies": len(waves),
             "time": round(self.t, 1),
             "sun_left": self.sun,
-            "planted": self.plan_idx,
         }
+        return res
 
     def step(
         self,
-        plan: list[tuple[int, int, str]],
         waves: list[tuple[float, int, str]],
     ) -> bool:
         self.t += DT
@@ -141,18 +149,6 @@ class PvZSim:
             data = ZOMBIES[name]
             self.zombies.append(Zombie(name, data["hp"], row, 10.0, data["speed"], data["dps"]))
             self.zombie_idx += 1
-
-        # Простой бот: сажает растения строго по списку plan
-        while self.plan_idx < len(plan):
-            row, col, kind = plan[self.plan_idx]
-            if self.grid[row][col] is not None:
-                self.plan_idx += 1
-                continue
-            if self.can_plant(row, col, kind):
-                self.plant(row, col, kind)
-                self.plan_idx += 1
-            else:
-                break
 
         # Действия растений
         for r in range(ROWS):
@@ -175,9 +171,9 @@ class PvZSim:
                         if p.timer <= 0:
                             p.armed = True
                     else:
-                        if any(abs(c - z.x) <= 0.32 for z in row_zombies if z.hp > 0):
+                        if any(c <= z.x <= c + 0.95 for z in row_zombies if z.hp > 0):
                             for z in row_zombies:
-                                if z.hp > 0 and abs(c - z.x) <= 0.5:
+                                if z.hp > 0 and abs(c + 0.5 - z.x) <= 0.8:
                                     z.hp -= data["dmg"]
                             self.grid[r][c] = None
 
@@ -221,33 +217,11 @@ class PvZSim:
                     break
 
         all_spawned = self.zombie_idx >= len(waves)
-        if self.lost or (all_spawned and not self.zombies):
+        if self.lost or (all_spawned and not self.zombies) or self.t > 5000:
             return False
         return True
 
 if __name__ == "__main__":
-    plan = [
-        (0, 0, "sunflower"),
-        (1, 0, "sunflower"),
-        (2, 0, "sunflower"),
-        (3, 0, "sunflower"),
-        (4, 0, "sunflower"),
-        (0, 1, "peashooter"),
-        (1, 1, "peashooter"),
-        (2, 1, "peashooter"),
-        (3, 1, "peashooter"),
-        (4, 1, "peashooter"),
-        (0, 2, "snowpea"),
-        (1, 2, "snowpea"),
-        (2, 2, "snowpea"),
-        (3, 2, "snowpea"),
-        (4, 2, "snowpea"),
-        (0, 3, "wallnut"),
-        (1, 3, "wallnut"),
-        (2, 3, "wallnut"),
-        (3, 3, "wallnut"),
-        (4, 3, "wallnut"),
-    ]
     sim = PvZSim()
-    result = sim.run(plan, seed=42)
+    result = sim.run(seed=42)
     print(result)

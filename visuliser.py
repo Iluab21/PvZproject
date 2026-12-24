@@ -1,6 +1,57 @@
 import pygame
-from sim import COLS, ROWS, PvZSim, DT, generate_waves, PLANTS, Zombie
-from plan import plan
+from sim import COLS, ROWS, PvZSim, DT, generate_waves, PLANTS, Zombie, Plant
+from train_bot import make_bot
+import os
+import json
+
+SPRITES: dict[str, pygame.Surface] = {}
+with open("gen100.json") as f:
+    bot = make_bot(json.load(f))
+waves = generate_waves(42)
+def load_sprites():
+    sizes = {
+        "sunflower": (76, 76),
+        "peashooter": (76, 76),
+        "repeater": (76, 76),
+        "snow_pea": (76, 76),
+        "wallnut": (76, 76),
+        "potato_mine": (76, 76),
+        "zombie": (60, 90),
+        "cone":(40,40),
+        "bucket":(40,40),
+    }
+    for name, size in sizes.items():
+        path = os.path.join("./assets", f"{name}.png")
+        if os.path.exists(path):
+            img = pygame.image.load(path).convert_alpha()
+            img = pygame.transform.smoothscale(img, size)
+            SPRITES[name] = img
+        else:
+            print(f"file {path} not found")
+
+
+def draw_plant(screen: pygame.Surface, p:Plant, r:int, c:int):
+    cx = GRID_X + c * CELL_W + CELL_W // 2
+    cy = GRID_Y + r * CELL_H + CELL_H // 2
+    sprite = SPRITES.get(p.kind)
+    if not sprite: return
+    screen.blit(sprite, sprite.get_rect(center=(cx, cy)))
+
+
+def draw_zombie(screen:pygame.Surface, z:Zombie):
+    cx = int(GRID_X + z.x * CELL_W)
+    cy = GRID_Y + z.row * CELL_H
+    body = SPRITES.get("zombie")
+    if body:
+        screen.blit(body, body.get_rect(center=(cx, cy+45)))
+        if z.hp > 270:
+            hat = None
+            if z.kind == "conehead":
+                hat = SPRITES["cone"]
+            elif z.kind == "buckethead":
+                hat = SPRITES["bucket"]
+            if hat is not None:
+                screen.blit(hat, hat.get_rect(center=(cx - 5, cy - 5)))
 
 
 class VisualPea:
@@ -25,21 +76,6 @@ class VisualSun:
         self.life -= dt_sim
         return self.life > 0
 
-def draw_zombie(screen:pygame.Surface, z:Zombie):
-    cx = int(GRID_X + z.x * CELL_W)
-    cy = GRID_Y + z.row * CELL_H
-    if z.slow_timer > 0:
-        skin = (115, 240, 225)
-    else: 
-        skin = (145, 240, 130)
-    pygame.draw.rect(screen, skin, (cx + 15, cy + 30, 30, 60))
-    if z.kind == "conehead" and z.hp > 270:
-        pygame.draw.rect(screen, (240, 130, 30), (cx + 14, cy + 25, 32, 22))
-    elif z.kind == "buckethead" and z.hp > 270:
-        pygame.draw.rect(screen, (180, 180, 180), (cx, cy, 32, 22))
-
-
-
 
 CELL_W = 90
 CELL_H = 100
@@ -52,7 +88,6 @@ screen = pygame.display.set_mode((WIDTH, HEIGHT))
 clock = pygame.time.Clock()
 
 sim = PvZSim()
-waves = generate_waves(43)
 PLANT_COLORS = {
     "sunflower": (255, 200, 50),
     "peashooter": (70, 220, 80),
@@ -68,10 +103,10 @@ sim_accum = 0
 
 running = True
 finished = False
-
+load_sprites()
 while running:
-    clock.tick(60)
-    dt_real = clock.tick(60) / 10
+
+    dt_real = clock.tick(60) / 100
     if not finished:
         sim_accum += dt_real
         while sim_accum >= DT:
@@ -79,12 +114,19 @@ while running:
                 (r, c): sim.grid[r][c].timer
                 for r in range(ROWS)
                 for c in range(COLS)
-                if sim.grid[r][c] if not None
+                if sim.grid[r][c] is not None
             }
             prev_sky = sim.sky_sun_timer
             prev_zombies = [(z.row, z.x) for z in sim.zombies]
-            if not sim.step(plan, waves):
+            action = bot(sim)
+            if action is not None:
+                row, col, kind = action
+                if sim.can_plant(row, col, kind):
+                    sim.plant(row, col, kind)
+
+            if not sim.step(waves):
                 finished = True
+                
             sim_accum -= DT
             if sim.sky_sun_timer > prev_sky:
                 suns.append(VisualSun(GRID_X + 350, GRID_Y + 30))
@@ -123,10 +165,7 @@ while running:
             pygame.draw.rect(screen, color, (GRID_X + c * CELL_W, GRID_Y + r * CELL_H, CELL_W, CELL_H))
             p = sim.grid[r][c]
             if p:
-                cx = GRID_X + c * CELL_W + CELL_W // 2
-                cy = GRID_Y + r * CELL_H + CELL_H // 2
-                pygame.draw.circle(screen, PLANT_COLORS[p.kind],(cx, cy), 30)
-    print(sim.zombies)
+                draw_plant(screen, p, r, c)
     for z in sim.zombies:
         draw_zombie(screen, z)
         
